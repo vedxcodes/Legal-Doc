@@ -1,6 +1,7 @@
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from werkzeug.utils import secure_filename
 import os
 import json
 import uuid
@@ -165,7 +166,9 @@ def upload_doc():
         return jsonify({"error": "No file uploaded"}), 400
 
     file = request.files["file"]
-    doc_id = file.filename
+    doc_id = secure_filename(file.filename or "")
+    if not doc_id:
+        return jsonify({"error": "Invalid or empty filename"}), 400
 
     # Save temporarily
     file_path = os.path.join(UPLOAD_FOLDER, doc_id)
@@ -188,8 +191,9 @@ def upload_doc():
     # 1) Add to Chroma (vector store)
     try:
         add_to_index(chunks, doc_id)
-    except Exception:
+    except Exception as e:
         app.logger.exception("add_to_index failed")
+        return jsonify({"error": "Vector indexing failed", "detail": str(e)}), 500
 
     # 2) Persist in Neo4j: Document -> Chunk nodes, and create Entity mentions
     try:
@@ -257,6 +261,8 @@ def query():
     except Exception:
         top_k = 3
 
+    prior_history = get_session_history(session_id, limit=CONTEXT_WINDOW) if session_id else []
+
     # If session provided, store the incoming user message in Redis and create a message node in graph
     msg_node_id = None
     if session_id:
@@ -278,27 +284,15 @@ def query():
         app.logger.exception("Vector search failed")
         return jsonify({"error": "Vector search failed", "detail": str(e)}), 500
 
-    contexts = []
-    for item in results:
-        if isinstance(item, (list, tuple)):
-            if len(item) == 3:
-                doc_id, doc_text, score = item
-            elif len(item) == 2:
-                doc_id, doc_text = item
-                score = None
-            else:
-                doc_id = getattr(item, "doc_id", None)
-                doc_text = getattr(item, "text", str(item))
-                score = None
-        elif isinstance(item, dict):
-            doc_id = item.get("doc_id")
-            doc_text = item.get("document") or item.get("text") or ""
-            score = item.get("score")
-        else:
-            doc_id = None
-            doc_text = str(item)
-            score = None
-        contexts.append({"doc_id": doc_id, "text": doc_text, "score": score})
+    contexts = [
+        {
+            "doc_id": r["doc_id"],
+            "text": r["text"],
+            "score": r["score"],
+            "chunk_index": r["chunk_index"],
+        }
+        for r in results
+    ]
 
     # Build prompt:
     system_instructions = (
@@ -316,24 +310,12 @@ def query():
     # messages begins with system instruction
     messages = [("system", system_instructions)]
 
-    # include session history if available
-    history_blocks = []
-    if session_id:
-        try:
-            history = get_session_history(session_id, limit=CONTEXT_WINDOW)
-            for m in history:
-                r = m.get("role", "human")
-                text = m.get("text", "")
-                if text:
-                    history_blocks.append(f"{r}: {text}")
-                if r == "system":
-                    messages.append(("system", text))
-                elif r == "assistant":
-                    messages.append(("assistant", text))
-                else:
-                    messages.append(("human", text))
-        except Exception:
-            app.logger.exception("Failed to fetch session history")
+    # conversation history (read before the current question was stored)
+    history_blocks = [
+        f"{m.get('role', 'human')}: {m.get('text', '')}"
+        for m in prior_history
+        if m.get("text")
+    ]
 
     # --- Graph expansion: extract entities from query and top contexts, query graph for related chunks (1-hop) ---
     entity_names = set()
@@ -369,13 +351,10 @@ def query():
     merged_contexts = []
     seen_sigs = set()
 
-    def _sig_from_preview(source, preview):
-        return f"{source or 'graph'}::{hash((source, (preview or '')[:200]))}"
-
     # add vector contexts
     for i, c in enumerate(contexts):
         preview = (c.get("text") or "")[:1200]
-        sig = _sig_from_preview(c.get("doc_id"), preview)
+        sig = f"{c.get('doc_id')}::chunk::{c.get('chunk_index')}"
         if sig in seen_sigs:
             continue
         seen_sigs.add(sig)
@@ -385,13 +364,14 @@ def query():
             "text": c.get("text") or preview,
             "score": c.get("score"),
             "retrieval_type": "vector",
+            "chunk_index": c.get("chunk_index"),
         })
 
     # add graph contexts
     for rc in related_chunks:
         cid = rc.get("id") or rc.get("chroma_id") or rc.get("preview")
         preview = rc.get("preview") or ""
-        sig = _sig_from_preview(cid, preview)
+        sig = cid
         if sig in seen_sigs:
             continue
         seen_sigs.add(sig)
@@ -401,12 +381,13 @@ def query():
             "text": preview,
             "score": None,
             "retrieval_type": "graph",
+            "chunk_index": str(cid).rsplit("::", 1)[-1],
         })
 
     # build prompt context blocks (limit)
     prompt_blocks = []
     for i, c in enumerate(merged_contexts[:MAX_PROMPT_CHUNKS]):
-        header = f"[source:{c.get('source') or 'graph'} chunk:{i}]"
+        header = f"[source:{c.get('source') or 'graph'} chunk:{c.get('chunk_index')}]"
         body = (c.get("text") or "")[:2000]
         prompt_blocks.append(f"{header}\n{body}")
 
@@ -480,4 +461,8 @@ def health_check():
 
 
 if __name__ == '__main__':
-    app.run(debug=True, port=int(os.getenv("PORT", "8000")), host="0.0.0.0")
+    app.run(
+        debug=os.getenv("FLASK_DEBUG", "0") == "1",
+        port=int(os.getenv("PORT", "8000")),
+        host=os.getenv("HOST", "127.0.0.1"),
+    )
