@@ -30,7 +30,8 @@ if tenant and database and api_key:
         api_key=api_key,
     )
 else:
-    raise RuntimeError("Missing Chroma cloud credentials (TENANT, DATABASE, CHROMA_API_KEY)")
+    # Local fallback: runs without Chroma Cloud credentials
+    client = chromadb.PersistentClient(path=os.getenv("CHROMA_PATH", "chroma_db"))
 
 collection = client.get_or_create_collection(
     name=COLLECTION_NAME,
@@ -147,7 +148,7 @@ def add_to_index(text_chunks: List[str], doc_id: str, upsert: bool = True) -> Di
     raise RuntimeError(f"Failed to add document {doc_id}")
 
 
-def search_index(query: str, top_k: int = 3) -> List[Tuple[str, str, float]]:
+def search_index(query: str, top_k: int = 3) -> List[Dict[str, Any]]:
     if not query:
         return []
     q_emb = _embed_texts([query])[0]
@@ -168,6 +169,10 @@ def search_index(query: str, top_k: int = 3) -> List[Tuple[str, str, float]]:
     for i, doc in enumerate(docs):
         meta = metas[i] if i < len(metas) else {}
         dist = dists[i] if i < len(dists) else None
-        doc_id = meta.get("doc_id")
-        out.append((doc_id, doc, float(dist) if dist is not None else None))
+        out.append({
+            "doc_id": meta.get("doc_id"),
+            "text": doc,
+            "score": float(dist) if dist is not None else None,
+            "chunk_index": meta.get("chunk_index"),
+        })
     return out
