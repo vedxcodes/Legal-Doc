@@ -1,42 +1,41 @@
 import os
 import time
-from typing import List, Tuple, Dict, Any
+import uuid
+from typing import List, Dict, Any
 
 from dotenv import load_dotenv
+from qdrant_client import QdrantClient, models
 from sentence_transformers import SentenceTransformer
-import chromadb
-import chromadb.errors as chroma_errors
 
 
 load_dotenv()
 
 MODEL_NAME = os.getenv("SENTENCE_TRANSFORMER_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 COLLECTION_NAME = os.getenv("COLLECTION_NAME", "my_documents")
+QDRANT_URL = os.getenv("QDRANT_URL", "").strip()
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY", "").strip() or None
+QDRANT_PATH = os.getenv("QDRANT_PATH", "qdrant_storage")
 
-tenant = os.getenv("TENANT", "").strip()
-database = os.getenv("DATABASE", "").strip()
-api_key = os.getenv("CHROMA_API_KEY", "").strip()
-
-DEFAULT_MAX_BYTES = int(os.getenv("CHROMA_MAX_BYTES", "15000"))
+DEFAULT_MAX_BYTES = int(os.getenv("QDRANT_MAX_BYTES", "15000"))
 MIN_MAX_BYTES = 2000
 MAX_RETRIES = 5
+BATCH_SIZE = 256
 
 _embedder = SentenceTransformer(MODEL_NAME)
 
-if tenant and database and api_key:
-    client = chromadb.CloudClient(
-        tenant=tenant,
-        database=database,
-        api_key=api_key,
-    )
+if QDRANT_URL:
+    client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
 else:
-    # Local fallback: runs without Chroma Cloud credentials
-    client = chromadb.PersistentClient(path=os.getenv("CHROMA_PATH", "chroma_db"))
+    client = QdrantClient(path=QDRANT_PATH)
 
-collection = client.get_or_create_collection(
-    name=COLLECTION_NAME,
-    metadata={"description": "Document embeddings with SentenceTransformers"},
-)
+if not client.collection_exists(COLLECTION_NAME):
+    client.create_collection(
+        collection_name=COLLECTION_NAME,
+        vectors_config=models.VectorParams(
+            size=_embedder.get_sentence_embedding_dimension(),
+            distance=models.Distance.COSINE,
+        ),
+    )
 
 
 def _split_text_by_bytes(text: str, max_bytes: int = DEFAULT_MAX_BYTES) -> List[str]:
@@ -68,10 +67,18 @@ def _embed_texts(texts: List[str]) -> List[List[float]]:
 
 
 def _delete_existing_docid(doc_id: str) -> None:
-    try:
-        collection.delete(where={"doc_id": doc_id})
-    except Exception:
-        pass
+    client.delete(
+        collection_name=COLLECTION_NAME,
+        points_selector=models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="doc_id",
+                    match=models.MatchValue(value=doc_id),
+                )
+            ]
+        ),
+        wait=True,
+    )
 
 
 def add_to_index(text_chunks: List[str], doc_id: str, upsert: bool = True) -> Dict[str, Any]:
@@ -98,50 +105,47 @@ def add_to_index(text_chunks: List[str], doc_id: str, upsert: bool = True) -> Di
             return {"added": 0, "attempts": attempts, "used_max_bytes": max_bytes}
 
         try:
-            batch_size = 1000
-            try:
-                batch_size = collection.get_max_batch_size()
-            except Exception:
-                # fallback to a sensible default if method not available
-                batch_size = 1000
-
             total_added = 0
-            # add in batches
-            for start in range(0, len(safe_chunks), batch_size):
-                batch = safe_chunks[start:start + batch_size]
-                ids = [f"{doc_id}_{start + i}" for i in range(len(batch))]
-                metadatas = [{"doc_id": doc_id, "chunk_index": start + i} for i in range(len(batch))]
+            for start in range(0, len(safe_chunks), BATCH_SIZE):
+                batch = safe_chunks[start:start + BATCH_SIZE]
                 embeddings = _embed_texts(batch)
-                collection.add(
-                    ids=ids,
-                    documents=batch,
-                    metadatas=metadatas,
-                    embeddings=embeddings,
+                points = [
+                    models.PointStruct(
+                        id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{doc_id}_{start + i}")),
+                        vector=embeddings[i],
+                        payload={
+                            "doc_id": doc_id,
+                            "chunk_index": start + i,
+                            "text": text,
+                        },
+                    )
+                    for i, text in enumerate(batch)
+                ]
+                client.upsert(
+                    collection_name=COLLECTION_NAME,
+                    points=points,
+                    wait=True,
                 )
                 total_added += len(batch)
 
-            return {"added": total_added, "attempts": attempts, "used_max_bytes": max_bytes, "batches": (len(safe_chunks) + batch_size - 1) // batch_size}
+            return {
+                "added": total_added,
+                "attempts": attempts,
+                "used_max_bytes": max_bytes,
+                "batches": (len(safe_chunks) + BATCH_SIZE - 1) // BATCH_SIZE,
+            }
 
         except Exception as e:
             last_exception = e
-            err_str = str(e)
-
-            is_chroma_quota = False
-            try:
-                if isinstance(e, chroma_errors.ChromaError):
-                    is_chroma_quota = True
-            except Exception:
-                pass
-
-            if ("Quota exceeded" in err_str) or ("Document size" in err_str) or is_chroma_quota:
+            err_str = str(e).lower()
+            if any(marker in err_str for marker in ("quota exceeded", "document size", "payload size")):
                 new_max = max(max_bytes // 2, MIN_MAX_BYTES)
                 if new_max >= max_bytes:
                     break
                 max_bytes = new_max
                 time.sleep(0.5)
                 continue
-            else:
-                raise
+            raise
 
     if last_exception:
         raise last_exception
@@ -152,27 +156,20 @@ def search_index(query: str, top_k: int = 3) -> List[Dict[str, Any]]:
     if not query:
         return []
     q_emb = _embed_texts([query])[0]
-    try:
-        results = collection.query(
-            query_embeddings=[q_emb],
-            n_results=top_k,
-            include=["documents", "metadatas", "distances"],
-        )
-    except Exception:
-        return []
-
-    docs = results.get("documents", [[]])[0]
-    metas = results.get("metadatas", [[]])[0]
-    dists = results.get("distances", [[]])[0]
+    results = client.query_points(
+        collection_name=COLLECTION_NAME,
+        query=q_emb,
+        limit=top_k,
+        with_payload=True,
+    )
 
     out = []
-    for i, doc in enumerate(docs):
-        meta = metas[i] if i < len(metas) else {}
-        dist = dists[i] if i < len(dists) else None
+    for point in results.points:
+        payload = point.payload or {}
         out.append({
-            "doc_id": meta.get("doc_id"),
-            "text": doc,
-            "score": float(dist) if dist is not None else None,
-            "chunk_index": meta.get("chunk_index"),
+            "doc_id": payload.get("doc_id"),
+            "text": payload.get("text"),
+            "score": float(point.score) if point.score is not None else None,
+            "chunk_index": payload.get("chunk_index"),
         })
     return out

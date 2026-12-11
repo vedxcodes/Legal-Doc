@@ -6,7 +6,7 @@ pycryptodome
 python-docx
 redis
 sentence-transformers
-chromadb
+qdrant-client
 langchain-google-genai
 neo4j
 spacy
