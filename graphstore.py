@@ -40,13 +40,13 @@ def create_document(doc_id, title=None, source_url=None, doc_type=None):
         s.run(q, doc_id=doc_id, title=title, source_url=source_url, doc_type=doc_type, ts=_now_iso())
 
 # ---- Chunk ----
-def create_chunk(doc_id, chunk_idx, text_preview, chroma_id=None):
+def create_chunk(doc_id, chunk_idx, text_preview, qdrant_id=None):
     chunk_id = f"{doc_id}::chunk::{chunk_idx}"
     q = """
     MERGE (c:Chunk {id:$chunk_id})
     SET c.chunk_idx = $idx,
         c.text_preview = $preview,
-        c.chroma_id = $chroma_id,
+        c.qdrant_id = $qdrant_id,
         c.created_at = COALESCE(c.created_at, $ts)
     WITH c
     MATCH (d:Document {id:$doc_id})
@@ -54,7 +54,7 @@ def create_chunk(doc_id, chunk_idx, text_preview, chroma_id=None):
     """
     with driver.session() as s:
         s.run(q, chunk_id=chunk_id, idx=chunk_idx, preview=text_preview[:1200],
-              chroma_id=chroma_id, doc_id=doc_id, ts=_now_iso())
+              qdrant_id=qdrant_id, doc_id=doc_id, ts=_now_iso())
     return chunk_id
 
 # ---- Entity ----
@@ -118,7 +118,7 @@ def get_related_chunks_for_entities(entity_names, limit_per_entity=5):
     WITH DISTINCT ch
     OPTIONAL MATCH (d:Document)-[:HAS_CHUNK]->(ch)
     WITH ch, d LIMIT $limit
-    RETURN ch.id AS id, ch.text_preview AS preview, ch.chroma_id AS chroma_id, d.id AS doc_id
+    RETURN ch.id AS id, ch.text_preview AS preview, ch.qdrant_id AS qdrant_id, d.id AS doc_id
     """
     limit = limit_per_entity * len(entity_names)
     with driver.session() as s:

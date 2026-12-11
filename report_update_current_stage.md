@@ -5,7 +5,7 @@ This draft updates the report so it reflects the system that is actually impleme
 
 ## 1. Updated Abstract
 
-Accessing legal information in India remains difficult for many users because legal texts are lengthy, technical, and often scattered across multiple sources. To address this challenge, this project develops a Legal RAG (Retrieval-Augmented Generation) Processor that supports document ingestion, semantic retrieval, and grounded answer generation over legal documents. The system is built using a Flask backend, ChromaDB for vector retrieval, Neo4j for knowledge graph storage, Redis for session memory, spaCy for entity extraction, and Gemini through LangChain for response generation.
+Accessing legal information in India remains difficult for many users because legal texts are lengthy, technical, and often scattered across multiple sources. To address this challenge, this project develops a Legal RAG (Retrieval-Augmented Generation) Processor that supports document ingestion, semantic retrieval, and grounded answer generation over legal documents. The system is built using a Flask backend, Qdrant for vector retrieval, Neo4j for knowledge graph storage, Redis for session memory, spaCy for entity extraction, and Gemini through LangChain for response generation.
 
 The current implementation allows users to upload legal documents in PDF, DOCX, and TXT formats, extract and chunk their contents, generate embeddings, and store them in a vector database for semantic search. In parallel, the system stores document, chunk, entity, and conversation relationships inside a graph database to support graph-aware retrieval and contextual expansion. A conversational query pipeline combines vector retrieval, graph-derived related chunks, and recent session history to produce concise answers grounded in the uploaded material.
 
@@ -17,7 +17,7 @@ The Indian legal ecosystem contains a vast and continuously growing body of stat
 
 Retrieval-Augmented Generation (RAG) offers a practical solution by combining semantic retrieval with large language models. Instead of relying only on the model’s prior knowledge, a RAG system retrieves relevant passages from indexed legal documents and uses them to generate grounded answers. This improves relevance, reduces hallucination, and makes the responses more useful for legal information assistance.
 
-The current version of the Legal RAG Processor focuses on building the core backend intelligence of such a system. It supports document upload, text extraction, chunking, embedding generation, semantic retrieval using ChromaDB, graph-based storage using Neo4j, conversation memory using Redis, and grounded response generation using Gemini via LangChain. In addition, entity extraction with spaCy is used to enrich graph nodes and support context expansion during query time.
+The current version of the Legal RAG Processor focuses on building the core backend intelligence of such a system. It supports document upload, text extraction, chunking, embedding generation, semantic retrieval using Qdrant, graph-based storage using Neo4j, conversation memory using Redis, and grounded response generation using Gemini via LangChain. In addition, entity extraction with spaCy is used to enrich graph nodes and support context expansion during query time.
 
 Thus, the present project stage represents a functional backend-centered legal AI assistant capable of indexing legal text, retrieving relevant evidence, and producing concise answers backed by retrieved context. This implementation establishes the practical foundation on which more advanced deployment, verification, and personalization features can be added in the next phase.
 
@@ -27,7 +27,7 @@ The main objectives of the current project stage are:
 
 1. To build a backend system capable of ingesting legal documents in PDF, DOCX, and TXT formats.
 2. To extract, clean, and split documents into manageable text chunks for semantic processing.
-3. To generate embeddings for document chunks and store them in ChromaDB for semantic retrieval.
+3. To generate embeddings for document chunks and store them in Qdrant for semantic retrieval.
 4. To implement a query pipeline that retrieves relevant chunks based on user questions.
 5. To generate grounded responses using a large language model with retrieved document context.
 6. To maintain short-term conversational memory using Redis for session-aware interaction.
@@ -48,7 +48,7 @@ Text is extracted using format-specific handling. PDF files are processed throug
 
 ### 4.3 Embedding Generation and Vector Storage
 
-The chunked text is converted into dense embeddings using a Sentence Transformers model. These embeddings are stored in ChromaDB along with metadata such as document id and chunk index. This enables semantic similarity search instead of exact keyword matching.
+The chunked text is converted into dense embeddings using a Sentence Transformers model. These embeddings are stored in Qdrant along with metadata such as document id and chunk index. This enables semantic similarity search instead of exact keyword matching.
 
 ### 4.4 Knowledge Graph Construction
 
@@ -60,7 +60,7 @@ When a user initiates a session, the system generates a unique session id. Redis
 
 ### 4.6 Query Processing
 
-When a user asks a question, the system first retrieves semantically similar chunks from ChromaDB. It then extracts entities from the query and the top retrieved chunks, and uses these entities to request related chunk information from Neo4j. The retrieved vector contexts and graph-derived contexts are merged, deduplicated, and formatted into prompt blocks.
+When a user asks a question, the system first retrieves semantically similar chunks from Qdrant. It then extracts entities from the query and the top retrieved chunks, and uses these entities to request related chunk information from Neo4j. The retrieved vector contexts and graph-derived contexts are merged, deduplicated, and formatted into prompt blocks.
 
 ### 4.7 Answer Generation
 
@@ -78,7 +78,7 @@ The project uses Gemini via the `langchain-google-genai` integration. LangChain 
 
 ### 5.3 Embedding and Vector Database
 
-Semantic retrieval is implemented using Sentence Transformers for embedding generation and ChromaDB for vector storage and search. ChromaDB stores chunk embeddings and metadata required for document-level semantic retrieval.
+Semantic retrieval is implemented using Sentence Transformers for embedding generation and Qdrant for vector storage and search. Qdrant stores chunk embeddings and metadata required for document-level semantic retrieval.
 
 ### 5.4 Knowledge Graph
 
@@ -103,10 +103,10 @@ The current system architecture can be described as a backend-centric hybrid ret
 1. User uploads a legal document or submits a legal query.
 2. Uploaded documents are processed through text extraction and chunking.
 3. Chunks are embedded using Sentence Transformers.
-4. Embeddings and metadata are stored in ChromaDB.
+4. Embeddings and metadata are stored in Qdrant.
 5. Document, chunk, and entity nodes are stored in Neo4j.
 6. Session messages are stored in Redis and optionally also represented in Neo4j.
-7. During query time, the system retrieves top semantic matches from ChromaDB.
+7. During query time, the system retrieves top semantic matches from Qdrant.
 8. Entities from the query and retrieved chunks are extracted using spaCy.
 9. Related chunk information is requested from Neo4j.
 10. Retrieved contexts are merged and passed to Gemini through LangChain.
@@ -121,7 +121,7 @@ The current implementation status of the project is as follows:
 - Flask backend APIs for document upload, querying, session creation, and health checking are implemented.
 - Multi-format document ingestion for PDF, DOCX, and TXT files is available.
 - Text chunking and semantic embedding generation are implemented.
-- ChromaDB-based indexing and retrieval are functional.
+- Qdrant-based indexing and retrieval are functional.
 - Gemini-based answer generation through LangChain is integrated.
 - Redis-based short-term session memory is implemented.
 - Neo4j graph storage for documents, chunks, entities, sessions, and messages is implemented.
@@ -161,9 +161,9 @@ Use these corrections while updating the original PDF or Word document:
 - Replace references to "blockchain verification is implemented" with "document verification/provenance can be added in future work."
 - Replace references to "React frontend is implemented" with "backend APIs are implemented; frontend integration is planned."
 - Replace references to "AWS EC2 deployment is completed" with "deployment is planned after backend stabilization."
-- Keep ChromaDB, Neo4j, Flask, and transformer-based retrieval as core implemented technologies.
+- Keep Qdrant, Neo4j, Flask, and transformer-based retrieval as core implemented technologies.
 - Emphasize that the present project stage is a working backend prototype with hybrid retrieval and session-aware legal QA.
 
 ## 10. Suggested Viva/Presentation Line
 
-At the current stage, our project has successfully implemented the core backend pipeline of a Legal RAG system, including document ingestion, semantic retrieval with ChromaDB, graph-based context enrichment through Neo4j, session memory with Redis, and grounded answer generation using Gemini. Features such as blockchain-backed verification, full frontend integration, and production deployment are part of the planned next phase.
+At the current stage, our project has successfully implemented the core backend pipeline of a Legal RAG system, including document ingestion, semantic retrieval with Qdrant, graph-based context enrichment through Neo4j, session memory with Redis, and grounded answer generation using Gemini. Features such as blockchain-backed verification, full frontend integration, and production deployment are part of the planned next phase.

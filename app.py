@@ -88,7 +88,7 @@ def extract_text(file_path):
 
 
 def chunk_text(text, chunk_size=2000, overlap=200):
-    """Split text into larger overlapping chunks (fewer records in Chroma)"""
+    """Split text into larger overlapping chunks (fewer records in Qdrant)"""
     if not text:
         return []
     words = text.split()
@@ -188,7 +188,7 @@ def upload_doc():
     if not chunks:
         return jsonify({"error": "No text extracted from document"}), 400
 
-    # 1) Add to Chroma (vector store)
+    # 1) Add to Qdrant (vector store)
     try:
         add_to_index(chunks, doc_id)
     except Exception as e:
@@ -201,7 +201,7 @@ def upload_doc():
         for idx, c in enumerate(chunks):
             preview = c[:1200]
             try:
-                chunk_node_id = graphstore.create_chunk(doc_id, idx, preview, chroma_id=None)
+                chunk_node_id = graphstore.create_chunk(doc_id, idx, preview, qdrant_id=None)
             except Exception:
                 chunk_node_id = f"{doc_id}::chunk::{idx}"
             # run spaCy NER on preview
@@ -369,7 +369,7 @@ def query():
 
     # add graph contexts
     for rc in related_chunks:
-        cid = rc.get("id") or rc.get("chroma_id") or rc.get("preview")
+        cid = rc.get("id") or rc.get("qdrant_id") or rc.get("preview")
         preview = rc.get("preview") or ""
         sig = cid
         if sig in seen_sigs:

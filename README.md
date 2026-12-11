@@ -3,7 +3,7 @@
 A hybrid legal question-answering backend that combines:
 
 - retrieval-augmented generation (RAG)
-- semantic search with ChromaDB
+- semantic search with Qdrant
 - graph-aware context expansion with Neo4j
 - session memory with Redis
 - grounded answer generation with Gemini via LangChain
@@ -18,7 +18,7 @@ Instead of asking an LLM to answer from memory, the system:
 
 1. ingests legal files
 2. extracts and chunks text
-3. embeds and stores the chunks in ChromaDB
+3. embeds and stores the chunks in Qdrant
 4. stores document and entity structure in Neo4j
 5. keeps session history in Redis
 6. retrieves the most relevant evidence at query time
@@ -29,7 +29,7 @@ Instead of asking an LLM to answer from memory, the system:
 - Upload legal documents in `PDF`, `DOCX`, and `TXT`
 - Extract and chunk document text
 - Generate embeddings with Sentence Transformers
-- Store semantic vectors in Chroma Cloud
+- Store semantic vectors in Qdrant
 - Build a lightweight legal knowledge graph in Neo4j
 - Track session history in Redis
 - Combine vector retrieval and graph-derived context
@@ -48,7 +48,7 @@ flowchart TD
     C --> F["Text Extraction"]
     F --> G["Chunking"]
     G --> H["Sentence Transformers"]
-    H --> I["ChromaDB"]
+    H --> I["Qdrant"]
     G --> J["spaCy NER"]
     J --> K["Neo4j"]
 
@@ -72,7 +72,7 @@ flowchart TD
 | CORS | Flask-CORS |
 | LLM | Gemini via `langchain-google-genai` |
 | Embeddings | Sentence Transformers |
-| Vector Store | Chroma Cloud |
+| Vector Store | Qdrant |
 | Graph Store | Neo4j |
 | Session Memory | Redis |
 | NLP / NER | spaCy |
@@ -83,7 +83,7 @@ flowchart TD
 ```text
 legal-rag/
 ├── app.py                         # Flask app, API routes, query pipeline
-├── vectorstore.py                 # Chroma indexing and semantic search
+├── vectorstore.py                 # Qdrant indexing and semantic search
 ├── graphstore.py                  # Neo4j graph persistence and graph retrieval
 ├── requirements.txt               # Python dependencies
 ├── report_update_current_stage.md # Report-aligned project summary
@@ -99,7 +99,7 @@ The `/upload` endpoint:
 - accepts a file
 - extracts text from the file
 - chunks the text into overlapping windows
-- stores chunk embeddings in ChromaDB
+- stores chunk embeddings in Qdrant
 - stores document and chunk nodes in Neo4j
 - extracts named entities using spaCy
 - links chunks to entities in the graph
@@ -110,7 +110,7 @@ The `/query` endpoint:
 
 - receives a user question
 - optionally loads prior conversation from Redis using `session_id`
-- performs semantic retrieval from ChromaDB
+- performs semantic retrieval from Qdrant
 - extracts entities from the query and retrieved chunks
 - fetches graph-related chunk context from Neo4j
 - merges vector and graph context
@@ -131,7 +131,7 @@ If a `session_id` is provided:
 
 - Backend-first RAG pipeline
 - File upload and text extraction
-- Semantic indexing into Chroma
+- Semantic indexing into Qdrant
 - Query-time retrieval
 - Knowledge graph document and entity storage
 - Session-aware conversation history
@@ -200,16 +200,15 @@ NEO4J_URI=neo4j+s://<your-aura-host>
 NEO4J_USERNAME=neo4j
 NEO4J_PASSWORD=<your-password>
 
-# Chroma Cloud is optional. If these three are empty, a local store (CHROMA_PATH) is used.
-TENANT=<your-chroma-tenant>
-DATABASE=<your-chroma-database>
-CHROMA_API_KEY=<your-chroma-api-key>
+# Set QDRANT_URL and QDRANT_API_KEY to use a remote Qdrant instance.
+QDRANT_URL=<your-qdrant-url>
+QDRANT_API_KEY=<your-qdrant-api-key>
 COLLECTION_NAME=my_documents
-CHROMA_PATH=chroma_db
+QDRANT_PATH=qdrant_storage
 
 SESSION_CONTEXT_WINDOW=10
 MAX_PROMPT_CHUNKS=6
-CHROMA_MAX_BYTES=15000
+QDRANT_MAX_BYTES=15000
 SENTENCE_TRANSFORMER_MODEL=sentence-transformers/all-MiniLM-L6-v2
 ```
 
@@ -342,7 +341,7 @@ Response:
 The query pipeline distinguishes between:
 
 - conversation history from Redis
-- retrieved document context from Chroma and Neo4j
+- retrieved document context from Qdrant and Neo4j
 
 This means the assistant can:
 
@@ -358,7 +357,7 @@ Document-grounded claims are expected to cite retrieved context in the form:
 
 ## Data Model
 
-### ChromaDB
+### Qdrant
 
 Each indexed chunk is stored with:
 
@@ -420,13 +419,14 @@ Check:
 - `NEO4J_PASSWORD`
 - network access to your Aura instance
 
-### Missing Chroma credentials
+### Qdrant connection errors
 
-Make sure the following are configured:
+For a remote Qdrant instance, check:
 
-- `TENANT`
-- `DATABASE`
-- `CHROMA_API_KEY`
+- `QDRANT_URL`
+- `QDRANT_API_KEY`
+
+Without `QDRANT_URL`, the app uses local storage at `QDRANT_PATH`.
 
 ### Conversation history is not being used
 
@@ -439,7 +439,7 @@ Make sure:
 ## Development Notes
 
 - The app is intentionally backend-focused and easy to test via `curl` or Postman.
-- Neo4j ingestion failures are non-fatal during upload, so the document can still be indexed into Chroma.
+- Neo4j ingestion failures are non-fatal during upload, so the document can still be indexed into Qdrant.
 - Source metadata now distinguishes between `vector` and `graph` retrieval.
 - The graph layer currently enriches context but is still lightweight compared to a full legal ontology.
 
