@@ -200,9 +200,10 @@ NEO4J_URI=neo4j+s://<your-aura-host>
 NEO4J_USERNAME=neo4j
 NEO4J_PASSWORD=<your-password>
 
-# Set QDRANT_URL and QDRANT_API_KEY to use a remote Qdrant instance.
-QDRANT_URL=<your-qdrant-url>
-QDRANT_API_KEY=<your-qdrant-api-key>
+# Local Qdrant storage is used when QDRANT_URL is unset.
+# Set both values to connect to a remote Qdrant instance.
+# QDRANT_URL=https://<your-qdrant-host>
+# QDRANT_API_KEY=<your-qdrant-api-key>
 COLLECTION_NAME=my_documents
 QDRANT_PATH=qdrant_storage
 
@@ -211,6 +212,8 @@ MAX_PROMPT_CHUNKS=6
 QDRANT_MAX_BYTES=15000
 SENTENCE_TRANSFORMER_MODEL=sentence-transformers/all-MiniLM-L6-v2
 ```
+
+Qdrant creates the configured collection automatically when the app starts. Local data persists under `QDRANT_PATH`; for a hosted instance, set `QDRANT_URL` and `QDRANT_API_KEY` instead. Existing ChromaDB data is not copied automatically, so upload the source documents again to index them in Qdrant.
 
 ## Running the App
 
@@ -363,7 +366,8 @@ Each indexed chunk is stored with:
 
 - `doc_id`
 - `chunk_index`
-- chunk text embedding
+- chunk text
+- embedding vector
 
 ### Neo4j
 
